@@ -1,0 +1,17 @@
+# Segreti e credenziali
+.env
+.env.mock
+secrets/
+*.p12
+*.pem
+*.key
+
+# Dati sanitari: mai su git
+data/
+export/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
