@@ -86,11 +86,15 @@ def groups(conn) -> list[tuple[str, int]]:
                            GROUP BY g.name ORDER BY g.name""").fetchall()
 
 
-def _group_filter(conn, name: str, group_pk: int) -> sql.Composable:
-    """Condizione WHERE che tiene solo le righe dei pazienti del gruppo."""
+def _group_filter(conn, name: str, group_pk: int | None = None,
+                  patient_pks: list[int] | None = None) -> sql.Composable:
+    """Condizione WHERE che tiene solo le righe dei pazienti del gruppo (o dell'elenco patient_pks)."""
     cols = set(_columns(conn, name))
-    members = sql.SQL("SELECT patient_pk FROM cied.patient_group_member WHERE group_pk = {}").format(
-        sql.Literal(group_pk))
+    if patient_pks is not None:
+        members = sql.SQL("SELECT unnest({}::bigint[])").format(sql.Literal([int(p) for p in patient_pks]))
+    else:
+        members = sql.SQL("SELECT patient_pk FROM cied.patient_group_member WHERE group_pk = {}").format(
+            sql.Literal(group_pk))
     for col, template in _GROUP_FILTERS:
         if col in cols:
             return sql.SQL(template).format(c=sql.Identifier(col), m=members)
@@ -98,19 +102,47 @@ def _group_filter(conn, name: str, group_pk: int) -> sql.Composable:
                      "(esportala senza indicare il gruppo)")
 
 
-def export_csv(conn, name: str, path: Path, excel: bool = False, group: int | str | None = None) -> int:
+def _select(conn, name: str, group: int | str | None = None,
+            patient_pks: list[int] | None = None) -> sql.Composable:
+    """SELECT di esportazione: colonne generalizzate e, se richiesto, solo alcuni pazienti."""
+    if name not in exportable(conn):
+        raise ValueError(f"'{name}' non è una tabella o vista dello schema cied")
+    select = sql.SQL("SELECT {} FROM {}").format(_select_list(_columns(conn, name)), sql.Identifier("cied", name))
+    if patient_pks is not None:
+        select = sql.SQL("{} WHERE {}").format(select, _group_filter(conn, name, patient_pks=patient_pks))
+    elif group is not None:
+        select = sql.SQL("{} WHERE {}").format(select, _group_filter(conn, name, group_pk_of(conn, group)))
+    return select
+
+
+def preview(conn, name: str, limit: int = 5, group: int | str | None = None,
+            patient_pks: list[int] | None = None, offset: int = 0) -> tuple[list[str], list[tuple]]:
+    """Righe esattamente come usciranno nel CSV: (intestazioni, righe)."""
+    query = sql.SQL("{} LIMIT {} OFFSET {}").format(_select(conn, name, group, patient_pks),
+                                                    sql.Literal(int(limit)), sql.Literal(max(int(offset), 0)))
+    with conn.cursor() as cur:
+        cur.execute(query)
+        return [c.name for c in cur.description], cur.fetchall()
+
+
+def count_rows(conn, name: str, group: int | str | None = None, patient_pks: list[int] | None = None) -> int:
+    """Righe che il CSV conterrà."""
+    query = sql.SQL("SELECT count(*) FROM ({}) t").format(_select(conn, name, group, patient_pks))
+    return conn.execute(query).fetchone()[0]
+
+
+def export_csv(conn, name: str, path: Path, excel: bool = False, group: int | str | None = None,
+               patient_pks: list[int] | None = None) -> int:
     """Scrive cied.<name> in un file CSV e restituisce il numero di righe.
 
     excel=True: separatore ";" e BOM UTF-8, così Excel in italiano apre il file
     con le colonne giuste e le lettere accentate corrette.
     group: nome (o group_pk) di un gruppo di pazienti; se indicato si esportano
     solo le righe dei pazienti di quel gruppo.
+    patient_pks: in alternativa al gruppo, elenco di cied.patient.patient_pk (es. una
+    coorte definita con i filtri della web app).
     """
-    if name not in exportable(conn):
-        raise ValueError(f"'{name}' non è una tabella o vista dello schema cied")
-    select = sql.SQL("SELECT {} FROM {}").format(_select_list(_columns(conn, name)), sql.Identifier("cied", name))
-    if group is not None:
-        select = sql.SQL("{} WHERE {}").format(select, _group_filter(conn, name, group_pk_of(conn, group)))
+    select = _select(conn, name, group, patient_pks)
     query = sql.SQL("COPY ({}) TO STDOUT (FORMAT csv, HEADER, DELIMITER {})").format(
         select, sql.Literal(";" if excel else ","))
     with open(path, "wb") as f, conn.cursor() as cur:

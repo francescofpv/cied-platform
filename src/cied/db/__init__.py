@@ -46,5 +46,7 @@ def init_schema(conn, reset: bool = False) -> None:
         conn.execute("DROP SCHEMA IF EXISTS vault CASCADE")
     else:
         check_old_database(conn)
-    for name in ("schema.sql", "seed.sql"):
+    if reset:
+        conn.execute("DROP SCHEMA IF EXISTS webapp CASCADE")
+    for name in ("schema.sql", "seed.sql", "webapp.sql"):
         conn.execute((SQL_DIR / name).read_text(encoding="utf-8"))

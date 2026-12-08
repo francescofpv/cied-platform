@@ -24,7 +24,8 @@ with connect() as conn:
     except RuntimeError as e:
         sys.exit(str(e))
     tables = conn.execute("""SELECT table_schema || '.' || table_name FROM information_schema.tables
-                              WHERE table_schema IN ('cied', 'vault') ORDER BY 1""").fetchall()
+                              WHERE table_schema IN ('cied', 'vault', 'webapp') ORDER BY 1""").fetchall()
 print("Schema pronto:")
 for (t,) in tables:
     print("  ", t)
+print("Web app: crea un utente con  python scripts\\crea_utente.py <username> \"<nome>\" clinico|analista")

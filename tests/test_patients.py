@@ -136,7 +136,7 @@ def people(conn):
     ("biomonitoriv", {"deluca", "rossi2"}),
     ("BIOMONITOR III NUMERODISERIE123", {"damico"}),
     ("numerodis", {"damico"}),                            # seriale parziale
-    ("iv 95056", {"deluca"}),
+    ("iv 12345", {"deluca"}),
     ("rossi 1952", {"rossi2"}),                           # cognome + anno di nascita
     ("azure", {"rossini"}),
 ])

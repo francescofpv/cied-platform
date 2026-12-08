@@ -50,6 +50,54 @@ Per una query su misura basta `psql`, senza Python:
 \copy (SELECT * FROM cied.v_measurement WHERE term = 'MDC_IDC_STAT_AT_BURDEN_PERCENT') TO 'burden.csv' WITH (FORMAT csv, HEADER)
 ```
 
+## Web app (interfaccia per il personale sanitario e per l'analista)
+
+Realizza i prototipi del capitolo sull'interfaccia: due ambienti separati, riconoscibili dal colore.
+
+| Ambiente | Schermate | Ruolo PostgreSQL |
+|---|---|---|
+| Personale sanitario (verde acqua) | dashboard, ricerca pazienti, scheda paziente, scheda impianto/espianto, notifiche, trasmissioni, gruppi | `cied_clinician` |
+| Analista (indaco) | coorte, misure, episodi, esiti dei loop recorder, export CSV, qualità dei dati | `cied_analyst` |
+
+**Prova rapida con dati inventati** (database separato `cied_demo`, i dati veri non vengono toccati):
+```bash
+pip install -r requirements.txt
+python scripts\demo_webapp.py          # 40 pazienti sintetici, circa 30 secondi
+python scripts\webapp.py --demo        # apri http://127.0.0.1:8000
+```
+Utenti di prova: `clinico.demo` / `demo-clinico-2026` e `analista.demo` / `demo-analista-2026`.
+
+**Con il database vero:**
+```bash
+python scripts\init_db.py                                       # aggiunge le tabelle della web app (schema webapp)
+python scripts\crea_utente.py rossi.m "Dr.ssa M. Rossi" clinico  # chiede la password (almeno 10 caratteri)
+python scripts\crea_utente.py verdi.l "L. Verdi" analista
+python scripts\webapp.py                                         # http://127.0.0.1:8000
+```
+Nel file `.env` conviene impostare `WEB_SECRET` (`python -c "import secrets; print(secrets.token_hex(32))"`),
+altrimenti le sessioni scadono a ogni riavvio. `python scripts\crea_utente.py --elenco` elenca gli utenti,
+`--disattiva <utente>` blocca un accesso. Le API sono documentate in http://127.0.0.1:8000/api/docs.
+
+**Come sono protetti i dati.** A ogni richiesta la web app passa al ruolo PostgreSQL dell'utente (`SET ROLE`):
+- l'analista usa `cied_analyst`, che non può leggere lo schema `vault`: nomi, seriali, ID e link HMSC sono
+  irraggiungibili anche in caso di errore nella web app;
+- il personale sanitario usa `cied_clinician` e vede i dati identificativi solo tramite le funzioni
+  `vault.patient_record`, `vault.notification_worklist`, `vault.pending_devices`, ecc. (file `sql/webapp.sql`),
+  che registrano ogni accesso in `vault.access_log` con il nome dell'utente della web app e il codice paziente;
+- le regole cliniche restano quelle del database: la scheda d'impianto le mostra prima del salvataggio
+  e, se qualcosa sfugge, il database rifiuta comunque la scheda e la web app riporta il messaggio;
+- password con hash scrypt, sessione in un cookie firmato (HttpOnly, SameSite=Strict), 5 tentativi
+  sbagliati bloccano l'utente per 60 secondi;
+- la web app ascolta solo su `127.0.0.1`. Per usarla da altri PC serve un proxy HTTPS (es. IIS o Caddy) davanti.
+
+La valutazione delle notifiche («Segna come valutata») è salvata in `vault.notification_review`, separata dallo stato
+che arriva dal Service Center. Gli export della web app finiscono anche in `export\web\<data-ora>\` (CSV + zip).
+Il filtro di coorte usa `export_csv(..., patient_pks=[...])`, che funziona come il filtro per gruppo.
+
+Non ancora presenti (non erano nei prototipi): inserimento a mano di un nuovo paziente o di un dispositivo di altri
+produttori dall'interfaccia (oggi: `clinical.register_patient` / `register_device`), modifica di una scheda d'impianto
+già salvata (si possono aggiungere diagnosi e registrare l'espianto), gestione degli utenti dall'interfaccia.
+
 ## Struttura
 ```
 sql/schema.sql                schema (vault + cied), regole cliniche, viste, ruoli
@@ -64,8 +112,12 @@ src/cied/sync.py              download automatico: coda degli export e modalità
 src/cied/hm_mock.py           server finto dell'API, per sviluppo e test
 src/cied/patients.py          ricerca pazienti, valori per i filtri, gruppi, terapia NAO
 src/cied/export.py            export CSV con COPY nativo di PostgreSQL (solo schema cied)
+src/cied/web/                 web app: app.py (FastAPI, sessione, ruoli), clinico.py, analista.py, auth.py,
+                              static/ (interfaccia: index.html, app.js, app.css, senza dipendenze)
+sql/webapp.sql                utenti, coorti salvate, funzioni con registro accessi per la web app
 scripts/                      init_db, load_xml, export_csv, sync_hm, mock_hm_server, convert_p12,
-                              search_ui (pagina di ricerca), benchmark_search (prova di carico)
+                              search_ui (pagina di ricerca), benchmark_search (prova di carico),
+                              webapp (avvio web app), crea_utente, demo_webapp (database dimostrativo)
 tests/                        test su XML sintetici, DB temporaneo e server finto
 ```
 
